@@ -1858,5 +1858,22 @@
    12
   ],
   "why": "data changed and >= 6h since last"
+ },
+ {
+  "file": "snapshots/2026-12-07/054436Z.json.gz",
+  "at": "2026-12-07T05:44:36.170Z",
+  "sha": "429fdaf4611b717dc32b8b59b645dad7ef9bfdb42bf9c4d3c4398465313f4125",
+  "nflWeek": 13,
+  "finalWeeks": [
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12
+  ],
+  "why": "data changed and >= 6h since last"
  }
 ]
