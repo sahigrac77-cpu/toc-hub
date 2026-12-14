@@ -134,7 +134,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const f2 = n => Number(n).toFixed(2);
 let D = null, ME = '';
-let curLeague = null, tocWeek = null;
+let curLeague = null, tocWeek = null, curTeam = null, teamQuery = '';
 
 /* ---------- ToC ---------- */
 const flagOf = (i,last,gap,W,br) => {
@@ -287,6 +287,7 @@ function renderAwards(){
 
 /* ---------- Find a team ---------- */
 function renderTeams(q=''){
+  teamQuery = q;
   const all = D.standings.slice().sort((a,b)=>a.owner.localeCompare(b.owner));
   const m = all.filter(x=>(x.owner+' '+(x.team||'')).toLowerCase().includes(q.toLowerCase())).slice(0,q?40:0);
   $('#v-teams').innerHTML = `
@@ -298,6 +299,7 @@ function renderTeams(q=''){
   if(m.length===1) showTeam(m[0].owner);
 }
 function showTeam(o){
+  curTeam = o;
   const t = D.standings.find(x=>x.owner===o);
   const ws = D.toc.weeks, lw = Object.keys(ws).map(Number).sort((a,b)=>a-b).pop();
   let toc = null, pos = 0, grp = [];
@@ -462,7 +464,7 @@ function renderTotals(){
   const head = '<colgroup><col style="width:40px"><col style="width:150px"><col style="width:110px"><col style="width:210px"><col></colgroup><thead><tr><th class="n">#</th><th>Team</th><th class="n">Total points</th><th>Status</th><th>Sub-league</th></tr></thead>';
   el.innerHTML = `
   <h2>ToC totals <span class="chip">${alive.length} alive · ${dead.length} eliminated</span></h2>
-  <p class="lede">Each team’s best-ball points added up across every ToC week it has played. Eliminated teams keep the total they had when they went out.${live?` <b>Includes Week ${lastW} so far</b>, so these totals move as games are played. This page checks for fresh data every 5 minutes.`:''}</p>
+  <p class="lede">Each team’s best-ball points added up across every ToC week it has played. Eliminated teams keep the total they had when they went out.${live?` <b>Includes Week ${lastW} so far</b>, so these totals move as games are played. This page updates itself while it is open.`:''}</p>
   <h2>Still alive</h2>
   <div class="tablebox"><table style="table-layout:fixed;min-width:640px">${head}<tbody>${aliveRows||'<tr><td colspan="5">No teams left.</td></tr>'}</tbody></table></div>
   <h2>Eliminated</h2>
@@ -471,7 +473,7 @@ function renderTotals(){
 }
 
 /* ---------- Tabs, theme, load ---------- */
-const R = {toc:renderToc,totals:renderTotals,leagues:renderLeagues,awards:renderAwards,teams:()=>renderTeams(''),bylaws:renderBylaws,power:renderPower,spower:renderSPower};
+const R = {toc:renderToc,totals:renderTotals,leagues:renderLeagues,awards:renderAwards,teams:()=>{ const pick = curTeam; renderTeams(teamQuery); if(pick && D.standings.some(x=>x.owner===pick)) showTeam(pick); },bylaws:renderBylaws,power:renderPower,spower:renderSPower};
 const done = {};
 function show(t){
   if(!R[t]) t='toc';
@@ -494,18 +496,75 @@ async function fetchData(){
   if(!ok.length) throw new Error('no data');
   return ok[0];
 }
+/* The saved data.json shows the page at once. After that the page pulls Sleeper itself and recalculates:
+   every 30 seconds while a game is in progress, every 5 minutes otherwise. */
+let live = false, liveFailed = false, liveTimer = null, busy = false, baseline = null, shown = '';
+
+function label(){
+  if(!D) return;
+  const sec = Math.max(0, Math.round((Date.now()-new Date(D.meta.generatedAt))/1000));
+  const when = live && sec < 3600 ? (sec < 90 ? sec+' seconds ago' : Math.round(sec/60)+' minutes ago') : ago(D.meta.generatedAt);
+  $('#updated').innerHTML = `Updated ${when} · data through Week ${D.meta.latestWeek}${D.meta.liveWeek?' <span class="chip warn">live</span>':''}${liveFailed?' <span class="chip warn">live update failed, retrying</span>':''}`;
+}
+
+/* Redraw the open tab without losing opened lineups or sideways scrolling. */
+function repaint(){
+  const tab = (document.querySelector('nav.tabs [aria-selected="true"]')||{dataset:{}}).dataset.t || (location.hash||'#toc').slice(1);
+  const view = () => document.querySelector('section.view:not([hidden])');
+  const key = tr => tr.querySelector('.tm').textContent;
+  const open = [], scroll = [], focus = document.activeElement && document.activeElement.id;
+  if(view()){
+    view().querySelectorAll('tr.row').forEach(tr=>{ const e=$('#lu-'+tr.dataset.k); if(e && !e.hidden) open.push(key(tr)); });
+    view().querySelectorAll('.tablebox').forEach(b=>scroll.push(b.scrollLeft));
+  }
+  Object.keys(done).forEach(k=>delete done[k]);
+  show(tab);
+  view().querySelectorAll('tr.row').forEach(tr=>{ if(open.includes(key(tr))) $('#lu-'+tr.dataset.k).hidden = false; });
+  view().querySelectorAll('.tablebox').forEach((b,i)=>{ b.scrollLeft = scroll[i]||0; });
+  if(focus && $('#'+focus)) $('#'+focus).focus();
+}
+
+function apply(d){
+  if(D && String(d.meta.generatedAt) < String(D.meta.generatedAt)) return;
+  D = d; ME = D.meta.me || '';
+  const sig = JSON.stringify([D.toc, D.standings, D.team_of_week, D.top_scores]);
+  if(sig !== shown){ shown = sig; repaint(); }
+  label();
+}
+
 async function load(){
   try{
-    D = await fetchData(); ME = D.meta.me || '';
-    $('#updated').innerHTML = `Updated ${ago(D.meta.generatedAt)} · data through Week ${D.meta.latestWeek}${D.meta.liveWeek?' <span class="chip warn">live</span>':''}`;
-    Object.keys(done).forEach(k=>delete done[k]);
-    show((location.hash||'#toc').slice(1));
+    baseline = await fetchData();
+    apply(baseline);
   }catch(e){
-    $('#v-toc').innerHTML = '<div class="status"><div><b>Could not load the data.</b> Reload the page in a minute. If it keeps failing, the site owner needs to check the update job.</div></div>';
+    if(!D) $('#v-toc').innerHTML = '<div class="status"><div><b>Could not load the data.</b> Reload the page in a minute. If it keeps failing, the site owner needs to check the update job.</div></div>';
   }
 }
-load();
+
+async function tick(){
+  if(busy) return;
+  clearTimeout(liveTimer);
+  if(document.visibilityState!=='visible') return;
+  busy = true;
+  let wait = 60e3;
+  try{
+    const m = await import('./lib/live.mjs');
+    const r = await m.liveData(((baseline&&baseline.meta.missingEndpoints)||[]).length);
+    live = true; liveFailed = false;
+    apply({ ...r.data, ledger: baseline && baseline.ledger, external: baseline && baseline.external });
+    wait = r.gamesOn ? 30e3 : 300e3;
+  }catch(e){
+    console.warn('Live update failed', e);
+    liveFailed = true; label();
+  }
+  busy = false;
+  liveTimer = setTimeout(tick, wait);
+}
+
+load().then(tick);
 setInterval(()=>{ if(document.visibilityState==='visible') load(); }, 5*60*1000);
+setInterval(label, 1000);
+document.addEventListener('visibilitychange', tick);
 
 </script>
 </body></html>

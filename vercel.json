@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/sl/:path*", "destination": "https://api.sleeper.app/v1/:path*" },
+    { "source": "/sl2/:path*", "destination": "https://api.sleeper.com/:path*" }
+  ]
+}
