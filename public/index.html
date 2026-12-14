@@ -139,6 +139,7 @@ let curLeague = null, tocWeek = null;
 /* ---------- ToC ---------- */
 const flagOf = (i,last,gap,W,br) => {
   const nd = br==='survival' ? (W.demotedAll||[]).length : (W.eliminatedAll||[]).length||1;
+  if(br==='survival' && !nd) return '';
   if(i!==last && i>last-nd) return `<span class="chip warn">Lowest ${nd} · ${br==='survival'?'demoted':'eliminated'}</span>`;
   if(i!==last) return gap < 5 ? '<span class="chip warn">Close call</span>' : '';
   const m = W.margins && W.margins[br];
@@ -172,7 +173,7 @@ function lineupTable(rows, W){
   rows.forEach((r,i)=>{
     r._k = 's'+i;
     const gap = r.pts - rows[last].pts;
-    const cls = i===last ? 'bad' : (gap < 5 ? 'warn' : '');
+    const cls = !(W.demotedAll||[]).length ? '' : i===last ? 'bad' : (gap < 5 ? 'warn' : '');
     const cells = r.lineup.map(slotCell).join('');
     h += `<tr class="row ${cls}" data-k="${r._k}"><td class="n">${i+1}</td><td class="tm${r.owner===ME?' me':''}">${esc(r.owner)}</td><td class="n">${weekCell(r)}</td><td class="n">${i===last?'—':'+'+f2(gap)}</td>${cells}<td>${flagOf(i,last,gap,W,'survival')}</td></tr>`;
     h += howScored(r, slots.length+5);
@@ -192,12 +193,26 @@ function revivalTable(rows, W){
   });
   return h+'</tbody></table></div>';
 }
+/* Week 17: the survival team and both revival teams in one ranking. */
+const finalists = W => [...W.survival, ...W.revival].sort((a,b)=>b.pts-a.pts);
+function finalTable(rows, W){
+  const slots = rows[0].lineup.map(l=>l.slot);
+  let h = `<div class="tablebox"><table class="lt"><thead><tr><th class="n">#</th><th>Team</th><th>Came from</th><th>Sub-league</th><th class="n">${W.projected?'Projected week':'Week'}</th><th class="n">Behind 1st</th><th class="n">ToC total</th>${slots.map(s=>`<th>${s}</th>`).join('')}<th></th></tr></thead><tbody>`;
+  rows.forEach((r,i)=>{
+    r._k = 'f'+i;
+    const behind = rows[0].pts - r.pts;
+    const flag = W.champion===r.owner ? `<span class="chip good">${W.verdict&&W.verdict.state==='provisional'?'1st · provisional':'Champion'}</span>` : i===0 && !W.final && !W.preview ? '<span class="chip good">Leading</span>' : i===0 && !W.final ? '<span class="chip">Projected 1st</span>' : behind < 5 && i ? '<span class="chip warn">Close</span>' : '';
+    h += `<tr class="row" data-k="${r._k}"><td class="n">${i+1}</td><td class="tm${r.owner===ME?' me':''}">${esc(r.owner)}</td><td>${r.bracket==='survival'?'Survival':'Revival'}</td><td>${esc(r.league)}</td><td class="n">${weekCell(r)}</td><td class="n">${i?'−'+f2(behind):'—'}</td><td class="n">${f2(r.total)}</td>${r.lineup.map(slotCell).join('')}<td>${flag}</td></tr>`;
+    h += howScored(r, slots.length+8);
+  });
+  return h+'</tbody></table></div>';
+}
 function verdictBox(W){
   const v = W.verdict || {state:W.final?'stands':'live',reasons:[]};
   const dem = W.demotedAll||(W.demoted?[W.demoted]:[]);
   const res = [dem.length?`<b>${dem.map(esc).join('</b> and <b>')}</b> demoted`:'', (W.eliminatedAll&&W.eliminatedAll.length)||W.eliminated?`<b>${(W.eliminatedAll||[W.eliminated]).map(esc).join('</b> and <b>')}</b> eliminated`:''].filter(Boolean).join(' · ');
   const head = {final:'Final.', stands:'', provisional:'Provisional, not safe to call yet.', live:'Live.'}[v.state];
-  const lead = W.preview ? 'This week has not started yet. Every lineup below is built from projections and will change as rosters, injuries and projections update.' : v.state==='live' ? 'Games are still being played. The order uses points scored so far plus projections for games still to come, so it will change. The last row in each table is the projected lowest, not a result.' : (res?res+'.':'No demotion or elimination this week.');
+  const lead = W.preview ? 'This week has not started yet. Every lineup below is built from projections and will change as rosters, injuries and projections update.' : v.state==='live' ? `Games are still being played. The order uses points scored so far plus projections for games still to come, so it will change. ${W.championship?'First place is not decided yet.':'The last row in each table is the projected lowest, not a result.'}` : W.championship ? (W.champion?`<b>${esc(W.champion)}</b> ${v.state==='provisional'?'finishes first as things stand.':'wins the Tournament of Champions.'}`:'First place is tied, and no tie-break rule is set.') : (res?res+'.':'No demotion or elimination this week.');
   const cls = v.state==='final' ? 'ok' : v.state==='provisional' ? 'warnb' : '';
   const closes = W.final && W.correctionsCloseAt && Date.now() < Date.parse(W.correctionsCloseAt) ? `<span class="mini">Stat corrections still count until Thursday ${new Date(W.correctionsCloseAt).toLocaleString([], {weekday:'short', hour:'2-digit', minute:'2-digit'})}.</span>` : '';
   return `<div class="status ${cls}"><div><b>${head?head+'</b> ':'</b>'}${lead}${v.reasons.length&&v.state!=='stands'?`<ul class="why">${v.reasons.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}${closes}</div></div>`;
@@ -212,13 +227,18 @@ function renderToc(){
   <h2>ToC Week ${tocWeek}</h2>
   <div class="seg">${ws.map(w=>`<button aria-pressed="${w===tocWeek}" data-w="${w}">Week ${w}${T.weeks[w].final?'':(T.weeks[w].preview?' · upcoming':' · live')}</button>`).join('')}</div>
   ${verdictBox(W)}
-  <h2>Survival bracket <span class="chip">${s.length} teams · ${(W.demotedAll||[]).length>1?'lowest '+W.demotedAll.length+' scores are demoted':'lowest score is demoted'}</span></h2>
+  ${W.championship ? `
+  <h2>Championship final <span class="chip">${s.length+r.length} teams · highest score wins</span></h2>
+  <p class="lede">The survival team against the two revival teams. Click a row to see every player’s stat line and how the points add up.</p>
+  ${projNote(W)}
+  ${finalTable(finalists(W),W)}` : `
+  <h2>Survival bracket <span class="chip">${s.length} teams · ${(W.demotedAll||[]).length>1?'lowest '+W.demotedAll.length+' scores are demoted':(W.demotedAll||[]).length?'lowest score is demoted':'no demotion this week'}</span></h2>
   <p class="lede">The 10 best-ball slots for each team. Click a row to see every player’s stat line and how the points add up.</p>
   ${projNote(W)}
   ${s.length?lineupTable(s,W):'<p class="note">No teams left.</p>'}
   <h2>Revival bracket <span class="chip">${r.length} teams · ${(W.eliminatedAll||[]).length>1?'lowest '+W.eliminatedAll.length+' scores are eliminated':'lowest score is eliminated'}</span></h2>
   <p class="lede">The 10 best-ball slots for each team. Click a row to see every player’s stat line and how the points add up.</p>
-  ${r.length?revivalTable(r,W):'<p class="note">No teams in this bracket.</p>'}
+  ${r.length?revivalTable(r,W):'<p class="note">No teams in this bracket.</p>'}`}
   <p class="note">Eliminated so far: ${T.eliminated.map(e=>`${esc(e.owner)} (${f2(e.total)})${e.provisional?' <span class="chip warn">provisional</span>':''}`).join(', ')||'none'}. Weekly scores decide who drops, not the total. Amber rows finished within 5 points of last place.</p>`;
   el.querySelectorAll('.seg button').forEach(b=>b.addEventListener('click',()=>{tocWeek=Number(b.dataset.w);renderToc()}));
   el.querySelectorAll('tr.row').forEach(tr=>tr.addEventListener('click',()=>{const e=$('#lu-'+tr.dataset.k);e.hidden=!e.hidden}));
@@ -281,11 +301,11 @@ function showTeam(o){
   const t = D.standings.find(x=>x.owner===o);
   const ws = D.toc.weeks, lw = Object.keys(ws).map(Number).sort((a,b)=>a-b).pop();
   let toc = null, pos = 0, grp = [];
-  if(lw){ const W = ws[lw]; for(const b of ['survival','revival']){ const i = W[b].findIndex(x=>x.owner===o); if(i>=0){ toc = W[b][i]; grp = W[b]; pos = i+1; break; } } }
+  if(lw){ const W = ws[lw]; for(const g of W.championship?[finalists(W)]:[W.survival,W.revival]){ const i = g.findIndex(x=>x.owner===o); if(i>=0){ toc = g[i]; grp = g; pos = i+1; break; } } }
   const out = D.toc.eliminated.find(e=>e.owner===o);
   const mx = Math.max(...t.scores, 1);
   let tocHtml = toc
-    ? `<div class="card"><h3>ToC Week ${lw}</h3><div class="big">${f2(toc.pts)}</div><div class="sub">${pos} of ${grp.length} in the ${toc.bracket} bracket${pos===grp.length?' (lowest)':''}</div></div>`
+    ? `<div class="card"><h3>ToC Week ${lw}</h3><div class="big">${f2(toc.pts)}</div><div class="sub">${pos} of ${grp.length} in the ${ws[lw].championship?'championship final':toc.bracket+' bracket'+(pos===grp.length?' (lowest)':'')}</div></div>`
     : out ? `<div class="card"><h3>ToC</h3><div class="sub">Eliminated${out.week?' in Week '+out.week:''}</div></div>`
     : `<div class="card"><h3>ToC</h3><div class="sub">Not in the ToC field</div></div>`;
   $('#tcard').innerHTML = `<div class="grid">
@@ -297,8 +317,8 @@ function showTeam(o){
 /* ---------- Bylaws ---------- */
 const BY = [
  ['League format',`<ul><li>Six 14-team sub-leagues, 84 teams total. Entry fee is $40 per year, paid through LeagueSafe.</li><li>Each week every team plays a head-to-head game and a league-median game.</li><li>Sub-league playoffs run Weeks 15–17 for the top 6 by record, with max points breaking ties. Seeds 1 and 2 get a bye, and the championship is in Week 17.</li></ul>`],
- ['Tournament of Champions',`<ul><li>The top 3 teams in each sub-league qualify for next season’s ToC: 18 teams.</li><li>The six 4th-place teams play a Week 1 qualifier. The top 2 scorers join the 18 for a 20-team field.</li><li>ToC is survivor-style best ball. The bracket narrows weekly to one team by Week 16. Each week the lowest scorers in the survival bracket are demoted to the revival bracket and the lowest in the revival bracket are eliminated. How many depends on the week (table below): survival demotes 2 a week in Weeks 2–5, then 1, with 2 again in Week 15; revival eliminates 1 or 2.</li><li>In Week 17 the survival champion plays the revival champion.</li><li>The startup ToC includes all 84 teams in a purge format, with a three-team final in Week 17.</li></ul>`],
- ['ToC timeline (20 teams)',`<div class="tablebox" style="margin:6px 0"><table><thead><tr><th>Week</th><th class="n">Survival teams</th><th class="n">Demoted</th><th class="n">Revival teams</th><th class="n">Eliminated</th></tr></thead><tbody><tr><td>2</td><td class="n">20</td><td class="n">2</td><td class="n">0</td><td class="n">0</td></tr><tr><td>3</td><td class="n">18</td><td class="n">2</td><td class="n">2</td><td class="n">1</td></tr><tr><td>4</td><td class="n">16</td><td class="n">2</td><td class="n">3</td><td class="n">1</td></tr><tr><td>5</td><td class="n">14</td><td class="n">2</td><td class="n">4</td><td class="n">1</td></tr><tr><td>6</td><td class="n">12</td><td class="n">1</td><td class="n">5</td><td class="n">2</td></tr><tr><td>7</td><td class="n">11</td><td class="n">1</td><td class="n">4</td><td class="n">2</td></tr><tr><td>8</td><td class="n">10</td><td class="n">1</td><td class="n">3</td><td class="n">1</td></tr><tr><td>9</td><td class="n">9</td><td class="n">1</td><td class="n">3</td><td class="n">1</td></tr><tr><td>10</td><td class="n">8</td><td class="n">1</td><td class="n">3</td><td class="n">1</td></tr><tr><td>11</td><td class="n">7</td><td class="n">1</td><td class="n">3</td><td class="n">1</td></tr><tr><td>12</td><td class="n">6</td><td class="n">1</td><td class="n">3</td><td class="n">1</td></tr><tr><td>13</td><td class="n">5</td><td class="n">1</td><td class="n">3</td><td class="n">1</td></tr><tr><td>14</td><td class="n">4</td><td class="n">1</td><td class="n">3</td><td class="n">2</td></tr><tr><td>15</td><td class="n">3</td><td class="n">2</td><td class="n">2</td><td class="n">1</td></tr><tr><td>16</td><td class="n">1</td><td class="n">0</td><td class="n">3</td><td class="n">1</td></tr></tbody></table></div><p class="note">Week 17: the survival champion plays the revival champion. The bylaws do not say how that final is decided.</p>`],
+ ['Tournament of Champions',`<ul><li>The top 3 teams in each sub-league qualify for next season’s ToC: 18 teams.</li><li>The six 4th-place teams play a Week 1 qualifier. The top 2 scorers join the 18 for a 20-team field.</li><li>ToC is survivor-style best ball. The field narrows weekly to three teams for the Week 17 final. Each week the lowest scorers in the survival bracket are demoted to the revival bracket and the lowest in the revival bracket are eliminated. How many depends on the week (table below): survival demotes 2 a week in Weeks 2–5, then 1, with 2 again in Week 15; revival eliminates 1 or 2.</li><li>Week 17 is a three-team final: the survival team against the two revival teams, and the highest score wins.</li><li>The startup ToC includes all 84 teams in a purge format, with a three-team final in Week 17.</li></ul>`],
+ ['ToC timeline (20 teams)',`<div class="tablebox" style="margin:6px 0"><table><thead><tr><th>Week</th><th class="n">Survival teams</th><th class="n">Demoted</th><th class="n">Revival teams</th><th class="n">Eliminated</th></tr></thead><tbody><tr><td>2</td><td class="n">20</td><td class="n">2</td><td class="n">0</td><td class="n">0</td></tr><tr><td>3</td><td class="n">18</td><td class="n">2</td><td class="n">2</td><td class="n">1</td></tr><tr><td>4</td><td class="n">16</td><td class="n">2</td><td class="n">3</td><td class="n">1</td></tr><tr><td>5</td><td class="n">14</td><td class="n">2</td><td class="n">4</td><td class="n">1</td></tr><tr><td>6</td><td class="n">12</td><td class="n">1</td><td class="n">5</td><td class="n">2</td></tr><tr><td>7</td><td class="n">11</td><td class="n">1</td><td class="n">4</td><td class="n">2</td></tr><tr><td>8</td><td class="n">10</td><td class="n">1</td><td class="n">3</td><td class="n">1</td></tr><tr><td>9</td><td class="n">9</td><td class="n">1</td><td class="n">3</td><td class="n">1</td></tr><tr><td>10</td><td class="n">8</td><td class="n">1</td><td class="n">3</td><td class="n">1</td></tr><tr><td>11</td><td class="n">7</td><td class="n">1</td><td class="n">3</td><td class="n">1</td></tr><tr><td>12</td><td class="n">6</td><td class="n">1</td><td class="n">3</td><td class="n">1</td></tr><tr><td>13</td><td class="n">5</td><td class="n">1</td><td class="n">3</td><td class="n">1</td></tr><tr><td>14</td><td class="n">4</td><td class="n">1</td><td class="n">3</td><td class="n">2</td></tr><tr><td>15</td><td class="n">3</td><td class="n">2</td><td class="n">2</td><td class="n">1</td></tr><tr><td>16</td><td class="n">1</td><td class="n">0</td><td class="n">3</td><td class="n">1</td></tr></tbody></table></div><p class="note">Week 17: three-team final, one survival team and two revival teams. The highest Week 17 score wins.</p>`],
  ['Scoring and roster (ToC)',`<ul><li>Passing, rushing and receiving yards and touchdowns, receptions, carries, a tight end premium, turnover penalties, yardage bonuses and two-point conversions. Best ball.</li><li>Lineup: 1 QB, 2 RB, 2 WR, 1 TE, 3 Flex, 1 Superflex. Roster also has 8 bench, 2 IR and 3 taxi spots (taxi for players up to 2 years).</li><li>Values used on this site: 0.04 per pass yard, 6 per touchdown, −2 per interception, +2 for 300 pass yards; 0.1 per rush or receiving yard, 0.25 per carry, +2 for 100 rush or 100 receiving yards; 1 point per reception (2 for a tight end); +2 per two-point conversion; −2 per lost fumble.</li></ul>`],
  ['Drafts and trades',`<ul><li>Startup drafts are 4-hour slow snake drafts with a 3rd-round reversal (auction leagues excepted). The clock pauses from 11 PM to 8 AM EST.</li><li>Rookie drafts order non-playoff teams by max points.</li><li>Trading is allowed during startup drafts. A future season’s picks can only be traded once that season is paid for.</li><li>Trade deadline is after Week 11. Trading reopens at the start of next season.</li><li>Vetoes are rare and limited to suspected collusion or clearly unfair trades. Trades involving players who have played or are playing wait until that week’s games finish.</li></ul>`],
  ['Waivers',`<ul><li>$100 FAAB per season, reset when the rookie draft concludes.</li><li>Waivers run Wednesday through Saturday. Sunday is unrestricted.</li></ul>`],
@@ -399,7 +419,7 @@ function renderSPower(){
   const T = D.toc, ws = Object.keys(T.weeks).map(Number).sort((a,b)=>a-b);
   const el = $('#v-spower');
   if(!ws.length){ el.innerHTML = '<h2>Survival power rankings</h2><p class="lede">The first ToC week has not been played yet.</p>'; return; }
-  const W = T.weeks[ws[ws.length-1]], surv = W.survival, lowest = surv[surv.length-1].pts;
+  const W = T.weeks[ws[ws.length-1]], surv = W.championship ? finalists(W) : W.survival, lowest = surv[surv.length-1].pts, best = surv[0].pts;
   const byOwner = Object.fromEntries(D.standings.map(x=>[x.owner,x]));
   const rows = surv.map(r=>{ const x = byOwner[r.owner]; return {r, x, p:x?profile(x):null, toc:ws.map(w=>{const t=T.weeks[w].survival.find(q=>q.owner===r.owner);return t?t.pts:null}).filter(v=>v!==null)}; });
   const keys = {w5:.35, avg:.25, l3:.15, floor:.15, wp:.10};
@@ -410,12 +430,12 @@ function renderSPower(){
   rows.sort((a,b)=>b.z-a.z);
   const body = rows.map((a,i)=>{
     const g = gradeOf(a.z), r = a.r, cush = r.pts-lowest, demoted = (W.demotedAll||[W.demoted]).includes(r.owner);
-    const risk = demoted ? 'Demoted this week.' : cush < 10 ? 'Danger: only '+f2(cush)+' above the week’s lowest score.' : cush < 30 ? 'Mild risk: '+f2(cush)+' above the cut line.' : 'Safe: '+f2(cush)+' above the cut line.';
+    const risk = W.championship ? (r.pts===best?'Top score in the final.':f2(best-r.pts)+' behind the top score in the final.') : demoted ? 'Demoted this week.' : cush < 10 ? 'Danger: only '+f2(cush)+' above the week’s lowest score.' : cush < 30 ? 'Mild risk: '+f2(cush)+' above the cut line.' : 'Safe: '+f2(cush)+' above the cut line.';
     const trend = a.p ? (a.p.l3-a.p.avg > 8 ? 'heating up' : a.p.l3-a.p.avg < -8 ? 'cooling off' : 'steady lately') : '';
     return `<tr><td class="n">${i+1}</td><td class="${r.owner===ME?'me':''}">${esc(r.owner)}<div class="mini" style="margin:0">${esc(r.league)}</div></td><td><span class="chip ${gradeCls(g)}"><b>${g}</b></span></td><td class="n">${score100(a.z)}</td><td class="n"><b>${f2(r.pts)}</b></td><td style="white-space:normal;min-width:340px">${a.x?teamStory(a.x,a.p):''} <b>Week ${ws[ws.length-1]}:</b> carried by ${r.lineup.slice().sort((p,q)=>q.pts-p.pts).slice(0,3).map(l=>`${esc(l.name)} (${f2(l.pts)})`).join(', ')}.<div class="mini" style="margin-top:4px"><b>Why ${g}:</b> ${esc(risk)} ${trend?'Scoring is '+trend+'; ':''}${drivers(keys,a.zs).replace(/^./,c=>c.toLowerCase())}</div></td></tr>`;
   }).join('');
-  el.innerHTML = `<h2>Survival power rankings <span class="chip">${rows.length} teams · after Week ${ws[ws.length-1]}</span></h2>
-  <p class="lede">Who looks strongest to avoid the next drop. Weighted 35% latest ToC week, 25% season scoring average, 15% last three weeks, 15% worst week, 10% win percentage. Grades compare these teams with each other, so a B here is a middle-of-the-pack survivor.</p>
+  el.innerHTML = `<h2>${W.championship?'Championship final':'Survival'} power rankings <span class="chip">${rows.length} teams · after Week ${ws[ws.length-1]}</span></h2>
+  <p class="lede">${W.championship?'How the three finalists compare.':'Who looks strongest to avoid the next drop.'} Weighted 35% latest ToC week, 25% season scoring average, 15% last three weeks, 15% worst week, 10% win percentage. Grades compare these teams with each other, so a B here is middle of the pack.</p>
   <div class="tablebox"><table><thead><tr><th class="n">#</th><th>Team</th><th>Grade</th><th class="n">Score</th><th class="n">ToC wk ${ws[ws.length-1]}</th><th>Description and reasoning</th></tr></thead><tbody>${body}</tbody></table></div>${gradeLegend}`;
 }
 
@@ -437,7 +457,7 @@ function renderTotals(){
   const dead = T.eliminated.map(e=>({owner:e.owner, league:(info[e.owner]||{}).league||'', total:e.total, week:e.week, provisional:e.provisional}))
     .sort((a,b)=>(b.week||0)-(a.week||0) || b.total-a.total);
   const own = o => `<td class="tm${o===ME?' me':''}">${esc(o)}</td>`;
-  const aliveRows = alive.map((r,i)=>`<tr><td class="n">${i+1}</td>${own(r.owner)}<td class="n">${f2(r.total)}</td><td><span class="chip ${r.bracket==='survival'?'good':'warn'}">Alive · ${r.bracket}</span></td><td>${esc(r.league)}</td></tr>`).join('');
+  const aliveRows = alive.map((r,i)=>`<tr><td class="n">${i+1}</td>${own(r.owner)}<td class="n">${f2(r.total)}</td><td><span class="chip ${r.bracket==='survival'||W.champion===r.owner?'good':'warn'}">${W.champion===r.owner?(W.verdict&&W.verdict.state==='provisional'?'1st · provisional':'Champion'):W.championship?'Finalist · '+r.bracket:'Alive · '+r.bracket}</span></td><td>${esc(r.league)}</td></tr>`).join('');
   const deadRows = dead.map(r=>`<tr><td class="n">—</td>${own(r.owner)}<td class="n">${f2(r.total)}</td><td><span class="chip bad">${r.week?'Out in Week '+r.week:'Eliminated'}</span>${r.provisional?' <span class="chip warn">provisional</span>':''}</td><td>${esc(r.league)}</td></tr>`).join('');
   const head = '<colgroup><col style="width:40px"><col style="width:150px"><col style="width:110px"><col style="width:210px"><col></colgroup><thead><tr><th class="n">#</th><th>Team</th><th class="n">Total points</th><th>Status</th><th>Sub-league</th></tr></thead>';
   el.innerHTML = `

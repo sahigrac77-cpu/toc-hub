@@ -29,6 +29,7 @@
   ],
   "toc": {
     "startWeek": 5,
+    "finalWeek": 17,
     "note": "Brackets at the start of startWeek. Each week the lowest N survival scores are demoted and the lowest M revival scores are eliminated, with N and M taken from the commissioner's Survivor Rules timeline (demotions / eliminations, default 1).",
     "survival": [
       "mcnutton",

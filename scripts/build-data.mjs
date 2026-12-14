@@ -162,7 +162,9 @@ const VARIANTS = [
 if (tocLatest >= cfg.toc.startWeek) {
   const players = Object.keys(allPlayers).length ? allPlayers : await get(`${API}/players/nfl`);
   const info = makeInfo(players);
-  for (let w = cfg.toc.startWeek; w <= tocLatest; w++) {
+  // The ToC ends at finalWeek; later NFL weeks must never demote or eliminate anyone.
+  const finalWeek = Number(cfg.toc.finalWeek ?? 17);
+  for (let w = cfg.toc.startWeek; w <= Math.min(tocLatest, finalWeek); w++) {
     const stats = statsCache[w] = w > latest ? ((await getOpt(`${API}/stats/nfl/regular/${cfg.season}/${w}`)) || {}) : await get(`${API}/stats/nfl/regular/${cfg.season}/${w}`);
     for (const L of leagues) { L.tx[w] = await getOpt(`${API}/league/${L.id}/transactions/${w}`); raw.leagues[L.id].transactions[w] = L.tx[w]; }
     const lockMs = Date.parse(RULES.week1KickoffUtc) + (w - 1) * 7 * 864e5;
@@ -191,13 +193,15 @@ if (tocLatest >= cfg.toc.startWeek) {
     });
     rows.sort((a, b) => b.pts - a.pts);
     const s = rows.filter(r => r.bracket === 'survival'), v = rows.filter(r => r.bracket === 'revival');
-    const nDem = Math.min(Number((cfg.toc.demotions || {})[w] ?? 1), Math.max(s.length - 1, 0));
+    const championship = w === finalWeek;   // every team still in, ranked together; highest score of the week wins
+    const nDem = championship ? 0 : Math.min(Number((cfg.toc.demotions || {})[w] ?? 1), Math.max(s.length - 1, 0));
     const demotedAll = s.slice(s.length - nDem).reverse().map(r => r.owner);   // lowest first
     const demoted = demotedAll[0] || null;
-    const nElim = Math.min(Number((cfg.toc.eliminations || {})[w] ?? 1), v.length);
+    const nElim = championship ? 0 : Math.min(Number((cfg.toc.eliminations || {})[w] ?? 1), v.length);
     const eliminatedAll = v.slice(v.length - nElim).reverse().map(r => r.owner);   // lowest first
     const eliminated = eliminatedAll[0] || null;
     const final = isFinal(w);
+    const leader = championship && rows[0] ? rows[0].owner : null;
 
     // same week, other readings of the rules the bylaws leave open
     const answeredIds = new Set(RULES.questions.filter(q => q.status === 'answered').map(q => q.id));
@@ -210,10 +214,15 @@ if (tocLatest >= cfg.toc.startWeek) {
       const lo = (br, n) => tot.filter(x => x.bracket === br).sort((a, b) => a.pts - b.pts).slice(0, n).map(x => x.owner);
       const d = nDem ? lo('survival', nDem).join('+') : null, e = nElim ? lo('revival', nElim).join('+') : null;
       const moved = tot.map(x => ({ owner: x.owner, delta: r2(x.pts - rows.find(r => r.owner === x.owner).pts) })).filter(x => Math.abs(x.delta) > 0.004);
-      return { id: V.id, label: V.label, demoted: d, eliminated: e, flips: d !== (demotedAll.length ? [...demotedAll].join('+') : null) || e !== eliminated, moved };
+      const top = championship ? [...tot].sort((a, b) => b.pts - a.pts)[0].owner : null;
+      return { id: V.id, label: V.label, demoted: d, eliminated: e, ...(championship ? { leader: top } : {}), flips: championship ? top !== leader : d !== (demotedAll.length ? [...demotedAll].join('+') : null) || e !== eliminated, moved };
     });
 
-    const margins = { survival: marginInfo(s, RULES.margins, nDem || 1), revival: marginInfo(v, RULES.margins, nElim || 1) };
+    let margins = { survival: marginInfo(s, RULES.margins, nDem || 1), revival: marginInfo(v, RULES.margins, nElim || 1) };
+    if (championship) {
+      const gap = rows.length > 1 ? r2(rows[0].pts - rows[1].pts) : null;
+      margins = { championship: gap === null ? null : { leader, next: rows[1].owner, margin: gap, level: gap < RULES.margins.oneEvent ? 'inside' : gap < RULES.margins.oneTouchdown ? 'watch' : 'clear' } };
+    }
     const reasons = []; let st = 'final';
     if (!final) { st = 'live'; reasons.push(w > latest ? 'This week has not started yet: every lineup is projections only.' : 'The NFL week is still in progress.'); }
     else {
@@ -221,15 +230,16 @@ if (tocLatest >= cfg.toc.startWeek) {
         if (x.unavailable) { st = 'provisional'; reasons.push('Transaction history could not be loaded, so the roster-lock reading was not tested.'); }
         else if (x.flips) { st = 'provisional'; reasons.push(`The result changes if ${x.label}.`); }
       }
-      for (const [b, m] of Object.entries(margins)) if (m && m.level === 'inside') { st = 'provisional'; reasons.push(`${m.lowest} is lowest by only ${m.margin} points over ${m.next}, less than one stat correction (${RULES.margins.oneEvent} points).`); }
+      for (const [b, m] of Object.entries(margins)) if (m && m.level === 'inside') { st = 'provisional'; reasons.push(`${m.leader ? `${m.leader} leads` : `${m.lowest} is lowest`} by only ${m.margin} points over ${m.next}, less than one stat correction (${RULES.margins.oneEvent} points).`); }
       if (priorProvisional) { st = 'provisional'; reasons.push('This week’s field depends on an earlier result that is still provisional.'); }
       if (st === 'final') {
-        for (const [b, m] of Object.entries(margins)) if (m && m.level === 'watch') { st = 'stands'; reasons.push(`${m.lowest} is lowest by ${m.margin} points over ${m.next}: a single touchdown change could flip it.`); }
+        for (const [b, m] of Object.entries(margins)) if (m && m.level === 'watch') { st = 'stands'; reasons.push(`${m.leader ? `${m.leader} leads` : `${m.lowest} is lowest`} by ${m.margin} points over ${m.next}: a single touchdown change could flip it.`); }
         const open = RULES.questions.filter(q => q.status !== 'answered');
         if (open.length) { st = 'stands'; reasons.push(`Rules still unconfirmed by the commissioner: ${open.map(q => q.id).join(', ')}. The result is the same under every reading tested.`); }
       }
     }
-    toc.weeks[w] = { final, projected: !!liveCtx, preview: w > latest, lockedAt: new Date(lockMs).toISOString(), correctionsCloseAt: new Date(lockMs + 7 * 864e5).toISOString(), survival: s, revival: v, demoted, demotedAll, eliminated, eliminatedAll, margins, variants, verdict: { state: st, reasons } };
+    const champion = championship && final && leader && margins.championship?.margin !== 0 ? leader : null;
+    toc.weeks[w] = { ...(championship ? { championship: true, champion } : {}), final, projected: !!liveCtx, preview: w > latest, lockedAt: new Date(lockMs).toISOString(), correctionsCloseAt: new Date(lockMs + 7 * 864e5).toISOString(), survival: s, revival: v, demoted, demotedAll, eliminated, eliminatedAll, margins, variants, verdict: { state: st, reasons } };
     if (final) {
       for (const o of eliminatedAll) { rev.delete(o); toc.eliminated.push({ owner: o, total: cum[o], week: w, provisional: st !== 'final' }); }
       for (const o of demotedAll) { surv.delete(o); rev.add(o); }
