@@ -108,6 +108,7 @@ html{color-scheme:light}body{margin:0}
 <nav class="tabs" role="tablist" aria-label="Sections">
   <button role="tab" data-t="toc">ToC</button>
   <button role="tab" data-t="totals">ToC totals</button>
+  <button role="tab" data-t="losers">Tournament of Losers</button>
   <button role="tab" data-t="leagues">Sub-leagues</button>
   <button role="tab" data-t="power">League power rankings</button>
   <button role="tab" data-t="spower">Survival power rankings</button>
@@ -119,6 +120,7 @@ html{color-scheme:light}body{margin:0}
 
 <section class="view" id="v-toc"></section>
 <section class="view" id="v-totals" hidden></section>
+<section class="view" id="v-losers" hidden></section>
 <section class="view" id="v-leagues" hidden></section>
 <section class="view" id="v-awards" hidden></section>
 <section class="view" id="v-teams" hidden></section>
@@ -259,9 +261,9 @@ function renderLeagues(){
   <p class="lede">Record counts the weekly head-to-head game and the weekly league-median game. Ties are broken by points for. Record, PF and PA come from Sleeper and update when a week closes${live?`; Week ${nw} is still live`:''}.</p>
   <div class="seg">${names.map(l=>`<button aria-pressed="${l===curLeague}" data-l="${esc(l)}">${esc(l)}</button>`).join('')}</div>
   <div class="tablebox"><table><thead><tr><th class="n">#</th><th>Team</th><th>Manager</th><th class="n">Record</th><th class="n">PF</th><th class="n">PA</th>${Array.from({length:nw},(_,i)=>`<th class="n">W${i+1}</th>`).join('')}<th></th></tr></thead><tbody>
-  ${rows.map(r=>`<tr><td class="n">${r.rank}</td><td>${esc(r.team||r.owner)}</td><td class="${r.owner===ME?'me':''}">${esc(r.owner)}</td><td class="n">${r.record}</td><td class="n">${f2(r.pf)}</td><td class="n">${f2(r.pa)}</td>${r.scores.map(v=>`<td class="n">${f2(v)}</td>`).join('')}<td>${zoneChip(r.zone)}${r.owner===fl.lowest_pf_owner?' <span class="chip bad">Lowest PF</span>':''}${r.owner===fl.most_pa_owner?' <span class="chip warn">Most PA</span>':''}</td></tr>`).join('')}
+  ${rows.map(r=>`<tr><td class="n">${r.rank}</td><td>${esc(r.team||r.owner)}</td><td class="${r.owner===ME?'me':''}">${esc(r.owner)}</td><td class="n">${r.record}</td><td class="n">${f2(r.pf)}</td><td class="n">${f2(r.pa)}</td>${r.scores.map(v=>`<td class="n">${f2(v)}</td>`).join('')}<td>${zoneChip(r.zone)}${(D.losers&&D.losers.seeds.some(s=>s.owner===r.owner))?' <span class="chip bad">Tournament of Losers</span>':''}${r.owner===fl.most_pa_owner?' <span class="chip warn">Most PA</span>':''}</td></tr>`).join('')}
   </tbody></table></div>
-  <p class="note">Top 3 qualify for the ToC, 4th goes to the play-in, top 6 make the sub-league playoffs. Lowest PF is on track for the Tournament of Losers, most PA for the Unlucky Award drawing.</p>`;
+  <p class="note">Top 3 qualify for the ToC, 4th goes to the play-in, top 6 make the sub-league playoffs. The lowest max-points team goes to the Tournament of Losers, most PA for the Unlucky Award drawing.</p>`;
   document.querySelectorAll('#v-leagues .seg button').forEach(b=>b.addEventListener('click',()=>{curLeague=b.dataset.l;renderLeagues()}));
 }
 
@@ -278,7 +280,7 @@ function renderAwards(){
   $('#v-awards').innerHTML = `
   <h2>Awards &amp; races</h2>
   <p class="lede">Where each prize race stands now. These are current leaders, not final results.</p>
-  <div class="grid">${race('lowest_pf_owner','lowest_pf','Tournament of Losers','Lowest points for in each sub-league')}${race('most_pa_owner','most_pa','Unlucky Award','Most points against in each sub-league')}</div>
+  <div class="grid">${D.losers?`<div class="card"><h3>Tournament of Losers</h3><div class="sub">Lowest max points in each sub-league</div><ul>${D.losers.seeds.map(s=>`<li><span>${esc(s.league)} · ${esc(s.owner)}</span><span>${f2(s.maxPts)}</span></li>`).join('')}</ul></div>`:''}${race('most_pa_owner','most_pa','Unlucky Award','Most points against in each sub-league')}</div>
   <h2>Team of the Week</h2><p class="lede">Highest score in each sub-league, week by week.</p>
   <div class="grid">${tow}</div>
   <h2>Highest scores of the week, all 84 teams</h2>
@@ -472,8 +474,37 @@ function renderTotals(){
   <p class="note">Weekly scores decide who drops, not the running total. The ToC tab shows each week’s lineups and who is at risk.</p>`;
 }
 
+/* ---------- Tournament of Losers ---------- */
+const ROUND = ['First round','Semifinals','Final'];
+function losersGame(g, L){
+  const label = f => f.seed ? '' : `Winner of ${({q1:'4 vs 5',q2:'3 vs 6',s1:'semifinal 1',s2:'semifinal 2'})[f.winnerOf]}`;
+  const lead = g.started && g.margin > 0 ? (g.teams[0].pts > g.teams[1].pts ? 0 : 1) : -1;
+  const rows = g.teams.map((t,i)=>{
+    if(!t) return `<li><span class="note">${label(g.from[i])}</span><span>—</span></li>`;
+    const chip = g.winner===t.owner ? ` <span class="chip good">${g.week===L.weeks[2]?(g.provisional?'1st · provisional':'Champion'):(g.provisional?'Ahead · provisional':'Advances')}</span>` : !g.final && g.started && lead===i ? ` <span class="chip">${g.preview?'Projected ahead':'Ahead'}</span>` : g.final && g.winner ? ' <span class="chip bad">Out</span>' : '';
+    const score = !g.started ? '—' : `<b>${f2(t.pts)}</b>${t.actual!==undefined?`<span class="pj" style="display:block;font-size:11px;color:var(--muted)">${f2(t.actual)} played${t.remaining?` · ${t.remaining} to play`:''}</span>`:''}`;
+    return `<li><span class="${t.owner===ME?'me':''}"><span class="chip">${t.seed}</span> ${esc(t.owner)}${chip}<span class="mini" style="display:block;margin:0">${esc(t.league)}</span></span><span style="text-align:right">${score}</span></li>`;
+  }).join('');
+  const status = !g.started ? 'Not started' : g.preview ? 'Projections only' : !g.final ? 'Live' : !g.winner ? 'Tied · no tie-break rule set' : g.provisional ? 'Provisional' : 'Final';
+  const lineups = g.started ? `<details style="margin-top:8px"><summary class="mini" style="cursor:pointer">Lineups</summary>${g.teams.map(t=>`<p class="mini"><b>${esc(t.owner)}</b></p><ul>${t.lineup.filter(l=>l.id).map(l=>`<li><span>${l.slot} · ${esc(l.name)}</span><span>${f2(l.pts)}${l.state==='upcoming'?' proj':l.state==='live'?' live, proj':''}</span></li>`).join('')}</ul>`).join('')}</details>` : '';
+  return `<div class="card"><h3>Week ${g.week} <span class="chip ${g.final&&!g.provisional&&g.winner?'good':g.started?'warn':''}">${status}</span></h3><ul>${rows}</ul>${lineups}</div>`;
+}
+function renderLosers(){
+  const L = D.losers, el = $('#v-losers');
+  if(!L){ el.innerHTML = '<h2>Tournament of Losers</h2><p class="lede">The bracket is not available yet.</p>'; return; }
+  const rounds = L.weeks.map(w=>L.games.filter(g=>g.week===w));
+  el.innerHTML = `
+  <h2>Tournament of Losers</h2>
+  <p class="lede">A battle for redemption. Or at least… your buy-in back.</p>
+  ${L.champion?`<div class="status ok"><div><b>${esc(L.champion)}</b> ${L.games[4].provisional?'is first as things stand (provisional).':'wins the Tournament of Losers and gets the buy-in refunded.'}</div></div>`:''}
+  ${rounds.map((gs,i)=>`<h2>${ROUND[i]} <span class="chip">Week ${L.weeks[i]}${i===0?' · seeds 1 and 2 have a bye':''}</span></h2><div class="grid">${gs.map(g=>losersGame(g,L)).join('')}</div>`).join('')}
+  <h2>Seeds</h2>
+  <div class="tablebox"><table><thead><tr><th class="n">Seed</th><th>Manager</th><th>Sub-league</th><th class="n">Max points (Wk 1–14)</th><th class="n">Behind next-worst</th></tr></thead><tbody>${L.seeds.map(s=>`<tr><td class="n">${s.seed}</td><td class="${s.owner===ME?'me':''}">${esc(s.owner)}</td><td>${esc(s.league)}</td><td class="n">${f2(s.maxPts)}</td><td class="n">${f2(s.gap)}</td></tr>`).join('')}</tbody></table></div>
+  <p class="note"><b>Who qualifies:</b> the team with the lowest max points in each of the six sub-leagues after the regular season. <b>Seeding:</b> the closer a team was to not being the worst, the higher its seed; the worst of the worst is seed 6. <b>Format:</b> single elimination over Weeks 15–17. <b>Scoring:</b> best ball with the ToC scoring and lineup slots, so no lineup needs setting. <b>Prize:</b> the winner gets the buy-in refunded.</p>`;
+}
+
 /* ---------- Tabs, theme, load ---------- */
-const R = {toc:renderToc,totals:renderTotals,leagues:renderLeagues,awards:renderAwards,teams:()=>{ const pick = curTeam; renderTeams(teamQuery); if(pick && D.standings.some(x=>x.owner===pick)) showTeam(pick); },bylaws:renderBylaws,power:renderPower,spower:renderSPower};
+const R = {toc:renderToc,totals:renderTotals,losers:renderLosers,leagues:renderLeagues,awards:renderAwards,teams:()=>{ const pick = curTeam; renderTeams(teamQuery); if(pick && D.standings.some(x=>x.owner===pick)) showTeam(pick); },bylaws:renderBylaws,power:renderPower,spower:renderSPower};
 const done = {};
 function show(t){
   if(!R[t]) t='toc';
@@ -513,6 +544,7 @@ function repaint(){
   const view = () => document.querySelector('section.view:not([hidden])');
   const key = tr => tr.querySelector('.tm').textContent;
   const open = [], scroll = [], focus = document.activeElement && document.activeElement.id;
+  const folds = view() ? [...view().querySelectorAll('details')].map(d=>d.open) : [];
   if(view()){
     view().querySelectorAll('tr.row').forEach(tr=>{ const e=$('#lu-'+tr.dataset.k); if(e && !e.hidden) open.push(key(tr)); });
     view().querySelectorAll('.tablebox').forEach(b=>scroll.push(b.scrollLeft));
@@ -521,13 +553,14 @@ function repaint(){
   show(tab);
   view().querySelectorAll('tr.row').forEach(tr=>{ if(open.includes(key(tr))) $('#lu-'+tr.dataset.k).hidden = false; });
   view().querySelectorAll('.tablebox').forEach((b,i)=>{ b.scrollLeft = scroll[i]||0; });
+  view().querySelectorAll('details').forEach((d,i)=>{ if(folds[i]) d.open = true; });
   if(focus && $('#'+focus)) $('#'+focus).focus();
 }
 
 function apply(d){
   if(D && String(d.meta.generatedAt) < String(D.meta.generatedAt)) return;
   D = d; ME = D.meta.me || '';
-  const sig = JSON.stringify([D.toc, D.standings, D.team_of_week, D.top_scores]);
+  const sig = JSON.stringify([D.toc, D.losers, D.standings, D.team_of_week, D.top_scores]);
   if(sig !== shown){ shown = sig; repaint(); }
   label();
 }

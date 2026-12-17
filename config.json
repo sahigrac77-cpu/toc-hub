@@ -121,6 +121,18 @@
       "17": 0
     }
   },
+  "losers": {
+    "note": "Tournament of Losers. Qualifiers: the lowest max-points (Sleeper ppts) team in each sub-league after the Week 1-14 regular season, frozen here because Sleeper keeps adding to ppts afterwards. Seeds: smallest gap to the next-worst team in the sub-league is seed 1. Games are scored as best ball with the ToC rules (chosen by Losmika, 2026-12-17).",
+    "weeks": [15, 16, 17],
+    "seeds": [
+      { "owner": "tappay", "maxPts": 1556.90, "gap": 23.50 },
+      { "owner": "DGeeeeezy406", "maxPts": 1524.10, "gap": 104.44 },
+      { "owner": "LadyWolverine", "maxPts": 1316.02, "gap": 107.74 },
+      { "owner": "denseplaybook", "maxPts": 1248.52, "gap": 119.16 },
+      { "owner": "VanceGarren28", "maxPts": 1315.46, "gap": 208.28 },
+      { "owner": "Tanyon25", "maxPts": 1436.90, "gap": 317.86 }
+    ]
+  },
   "rules": {
     "week1KickoffUtc": "2026-09-11T00:15:00Z",
     "margins": {

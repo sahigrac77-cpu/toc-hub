@@ -12,7 +12,9 @@ let info_;
 
 // Schedule status and projections for a week that is still being played.
 let scheduleAll;
-async function liveContext(w) {
+const liveCache = {};
+const liveContext = w => liveCache[w] = liveCache[w] || loadLiveContext(w);
+async function loadLiveContext(w) {
   scheduleAll = scheduleAll === undefined ? await getOpt(`${API2}/schedule/nfl/regular/${cfg.season}`) : scheduleAll;
   const games = (Array.isArray(scheduleAll) ? scheduleAll : []).filter(g => Number(g.week) === w);
   const pos = ['QB', 'RB', 'WR', 'TE'].map(p => 'position%5B%5D=' + p).join('&');
@@ -235,9 +237,58 @@ if (tocLatest >= cfg.toc.startWeek) {
 }
 toc.survival = [...surv]; toc.revival = [...rev];
 
+// ---- Tournament of Losers --------------------------------------------------
+// Fixed six-team single elimination: 3v6 and 4v5, then 1 v the 4/5 winner and 2 v the 3/6 winner, then the final.
+let losers = null;
+if (cfg.losers) {
+  const [w1, w2, w3] = cfg.losers.weeks;
+  const seeds = cfg.losers.seeds.map((s, i) => ({ ...s, seed: i + 1, league: where[s.owner]?.L.name || '', team: where[s.owner]?.t.team || '' }));
+  const games = [
+    { id: 'q1', week: w1, from: [{ seed: 4 }, { seed: 5 }] },
+    { id: 'q2', week: w1, from: [{ seed: 3 }, { seed: 6 }] },
+    { id: 's1', week: w2, from: [{ seed: 1 }, { winnerOf: 'q1' }] },
+    { id: 's2', week: w2, from: [{ seed: 2 }, { winnerOf: 'q2' }] },
+    { id: 'f', week: w3, from: [{ winnerOf: 's1' }, { winnerOf: 's2' }] }
+  ];
+  const winners = {}, shaky = new Set();
+  let info = info_;
+  for (const g of games) {
+    const sides = g.from.map(f => f.seed ? seeds[f.seed - 1] : winners[f.winnerOf] || null);
+    g.teams = sides.map(s => s ? { owner: s.owner, seed: s.seed, league: s.league } : null);
+    g.started = false; g.final = false; g.winner = null; g.margin = null; g.provisional = false;
+    const w = g.week;
+    if (w > tocLatest || sides.some(s => !s || !where[s.owner])) continue;
+    info = info || makeInfo(Object.keys(allPlayers).length ? allPlayers : await get(`${API}/players/nfl`));
+    if (!statsCache[w]) statsCache[w] = w > latest ? ((await getOpt(`${API}/stats/nfl/regular/${cfg.season}/${w}`)) || {}) : await get(`${API}/stats/nfl/regular/${cfg.season}/${w}`);
+    const stats = statsCache[w], liveCtx = isFinal(w) ? null : await liveContext(w);
+    g.started = true; g.preview = w > latest; g.projected = !!liveCtx; g.final = isFinal(w);
+    g.teams = sides.map(s => {
+      const at = where[s.owner], m = (at.L.weeks[w] || []).find(x => x.roster_id === at.t.rosterId), ids = (m && m.players) || [];
+      const sc = liveCtx ? scoreRosterLive(ids, stats, info, DEFAULT_RULES, { season: cfg.season, week: w, ...liveCtx }) : scoreRoster(ids, stats, info, DEFAULT_RULES, { season: cfg.season, week: w });
+      raw.stats[w] = raw.stats[w] || {};
+      for (const id of ids) {
+        if (stats[id]) raw.stats[w][id] = stats[id];
+        const p = allPlayers[id];
+        if (p) raw.players[id] = { first_name: p.first_name, last_name: p.last_name, position: p.position, team: p.team };
+      }
+      return { owner: s.owner, seed: s.seed, league: s.league, pts: sc.total, lineup: sc.lineup, ...(liveCtx ? { actual: sc.actual, remaining: sc.remaining } : {}) };
+    });
+    const [a, b] = g.teams;
+    g.margin = r2(Math.abs(a.pts - b.pts));
+    // A game is provisional if it is close enough for one stat correction, or a side got there through such a game.
+    g.provisional = g.final && (g.margin < RULES.margins.oneEvent || g.from.some(f => shaky.has(f.winnerOf)));
+    if (g.provisional) shaky.add(g.id);
+    // No tie-break is set, so a tied game has no winner.
+    if (g.final && g.margin > 0) { const top = a.pts > b.pts ? a : b; g.winner = top.owner; winners[g.id] = seeds[top.seed - 1]; }
+    g.correctionsCloseAt = new Date(Date.parse(RULES.week1KickoffUtc) + w * 7 * 864e5).toISOString();
+  }
+  const final = games[games.length - 1];
+  losers = { weeks: cfg.losers.weeks, seeds, games, champion: final.winner };
+}
+
 const data = {
   meta: { generatedAt: fetchedAt, season: cfg.season, nflWeek: Number(state.week) || null, seasonType: state.season_type, latestWeek: latest, liveWeek, me: cfg.me, missingEndpoints: missing },
-  toc, rules: RULES.questions, audit, standings, team_of_week, league_flags, top_scores
+  toc, losers, rules: RULES.questions, audit, standings, team_of_week, league_flags, top_scores
 };
 return { data, raw, leagues, where, info: info_, statsCache };
 }
