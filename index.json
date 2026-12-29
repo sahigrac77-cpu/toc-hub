@@ -2888,5 +2888,26 @@
    15
   ],
   "why": "data changed and >= 6h since last"
+ },
+ {
+  "file": "snapshots/2026-12-29/053641Z.json.gz",
+  "at": "2026-12-29T05:36:41.312Z",
+  "sha": "ac1fa54b2b1e20019992f88bad3d237047e127424e6ce27e66b32636d871c7b3",
+  "nflWeek": 17,
+  "finalWeeks": [
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16
+  ],
+  "why": "a week became final"
  }
 ]
